@@ -134,22 +134,30 @@ class DLsiteDownloader:
         soup: BeautifulSoup,
         labels: list[str],
     ) -> str | None:
-        """指定したラベルに対応する表の値をページから取得する。
+        """指定したラベルに対応する値をページから取得する。
         Args:
             soup: 解析対象の作品ページ。
             labels: 値を探す際に照合するラベル文字列。
         Returns:
             最初に一致したラベルの値。一致しない場合はNone。
         """
-        for row in soup.select("tr"):
-            header = row.find("th")
-            value = row.find("td")
-            if not header or not value:
+        for label_element, value_element in (
+            (row.find("th"), row.find("td"))
+            for row in soup.select("tr")
+        ):
+            if label_element and value_element:
+                label = label_element.get_text(strip=True)
+                if any(candidate in label for candidate in labels):
+                    return value_element.get_text(" ", strip=True)
+
+        for label_element in soup.select("dt"):
+            label = label_element.get_text(strip=True)
+            if not any(candidate in label for candidate in labels):
                 continue
 
-            label = header.get_text(strip=True)
-            if any(candidate in label for candidate in labels):
-                return value.get_text(" ", strip=True)
+            value_element = label_element.find_next_sibling("dd")
+            if value_element:
+                return value_element.get_text(" ", strip=True)
 
         return None
 
