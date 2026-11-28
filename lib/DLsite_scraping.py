@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 import time
 from typing import Any
@@ -60,6 +61,11 @@ class DLsiteDownloader:
             timeout=self.timeout,
         )
         response.raise_for_status()
+        
+        """#デバッグ用 : 作品ページをHTMLファイルに保存し、解析可能なBeautifulSoupを返す。"""
+        #html_file = self.output_dir / f"{self.rj_id}.html"
+        #html_file.write_bytes(response.content)
+        
         return BeautifulSoup(response.text, "html.parser")
 
     def get_image_urls(self, soup: BeautifulSoup) -> list[str]:
@@ -71,29 +77,55 @@ class DLsiteDownloader:
         Raises:
             ValueError: ページに画像欄が見つからない場合。
         """
-        image_container = soup.select_one("#work_left")
-        if image_container is None:
-            raise ValueError("作品ページに画像欄 (#work_left) が見つかりません。")
+        image_containers = soup.select("#work_visual, #work_left")
+        if not image_containers:
+            raise ValueError(
+                "作品ページに画像欄 (#work_visual / #work_left) が見つかりません。"
+            )
 
         image_urls: list[str] = []
-        seen_urls: set[str] = set()
-        image_elements = image_container.select(
-            'meta[itemprop="image"][content], [data-src], img[src]'
+        image_indexes: dict[str, int] = {}
+        image_pattern = re.compile(
+            r"(?P<key>_img_(?:main|smp\d+))\.(?P<extension>webp|jpe?g)$",
+            re.IGNORECASE,
         )
 
-        for element in image_elements:
-            image_url = (
-                element.get("data-src")
-                or element.get("content")
-                or element.get("src")
+        for image_container in image_containers:
+            image_elements = image_container.select(
+                'meta[itemprop="image"][content], [data-src], '
+                "source[srcset], img[src]"
             )
-            if not isinstance(image_url, str) or not image_url.strip():
-                continue
 
-            absolute_url = urljoin(self.product_url, image_url.strip())
-            if absolute_url not in seen_urls:
-                seen_urls.add(absolute_url)
-                image_urls.append(absolute_url)
+            for element in image_elements:
+                image_url = (
+                    element.get("data-src")
+                    or element.get("content")
+                    or element.get("src")
+                    or element.get("srcset")
+                )
+                if not isinstance(image_url, str) or not image_url.strip():
+                    continue
+                if element.name == "source":
+                    image_url = image_url.split(",", maxsplit=1)[0].split()[0]
+
+                absolute_url = urljoin(self.product_url, image_url.strip())
+                filename = Path(unquote(urlsplit(absolute_url).path)).name
+                match = image_pattern.search(filename)
+                if match is None:
+                    continue
+
+                image_key = match.group("key").lower()
+                existing_index = image_indexes.get(image_key)
+                if existing_index is None:
+                    image_indexes[image_key] = len(image_urls)
+                    image_urls.append(absolute_url)
+                elif (
+                    match.group("extension").lower() == "webp"
+                    and not urlsplit(image_urls[existing_index]).path.lower().endswith(
+                        ".webp"
+                    )
+                ):
+                    image_urls[existing_index] = absolute_url
 
         return image_urls
 
